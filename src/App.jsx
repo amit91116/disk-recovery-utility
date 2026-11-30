@@ -5,11 +5,13 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   HardDrive,
   RefreshCw,
-  Play,
+  Zap,
+  Search,
   Square,
   Folder,
-  CheckSquare,
   Download,
+  Eye,
+  X,
 } from "lucide-react";
 
 export default function App() {
@@ -19,8 +21,14 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [activeFolder, setActiveFolder] = useState("ALL");
   const [mbScanned, setMbScanned] = useState(0);
+  const [scanMode, setScanMode] = useState(""); // "quick" or "deep"
   const [scanning, setScanning] = useState(false);
   const [recovering, setRecovering] = useState(false);
+
+  // Preview state
+  const [previewItem, setPreviewItem] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
 
   const fetchDrives = async () => {
     try {
@@ -48,13 +56,24 @@ export default function App() {
       }
     });
 
+    const unlistenError = listen("scan-error", (event) => {
+      alert(`Scan Error: ${event.payload}`);
+      setScanning(false);
+    });
+
     return () => {
       unlistenFile.then((fn) => fn());
       unlistenProgress.then((fn) => fn());
+      unlistenError.then((fn) => fn());
     };
   }, []);
 
-  // Group discovered files into folders
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
   const folders = useMemo(() => {
     const map = {};
     for (const f of files) {
@@ -63,22 +82,24 @@ export default function App() {
     return map;
   }, [files]);
 
-  // Filter table rows by active folder
   const visibleFiles = useMemo(() => {
     if (activeFolder === "ALL") return files;
     return files.filter((f) => f.folder === activeFolder);
   }, [files, activeFolder]);
 
-  const handleStartScan = async () => {
+  const triggerScan = async (mode) => {
     if (!selectedDrive) return alert("Please select a drive to scan.");
+    closePreview();
     setFiles([]);
     setSelectedIds(new Set());
     setActiveFolder("ALL");
     setMbScanned(0);
+    setScanMode(mode);
     setScanning(true);
 
+    const command = mode === "quick" ? "quick_scan_ntfs" : "start_scan";
     try {
-      await invoke("start_scan", {
+      await invoke(command, {
         sourceDrive: selectedDrive.raw_device_path,
       });
     } catch (err) {
@@ -114,6 +135,41 @@ export default function App() {
       }
       return next;
     });
+  };
+
+  const handlePreview = async (e, file) => {
+    e.stopPropagation();
+    if (scanning) return alert("Please wait for scan to finish or stop it before previewing.");
+
+    setLoadingPreview(true);
+    setPreviewItem(file);
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+
+    try {
+      const rawBytes = await invoke("preview_file", {
+        sourceDrive: selectedDrive.raw_device_path,
+        offset: file.offset,
+        sizeBytes: file.size_bytes,
+        mftRecord: file.mft_record,
+      });
+
+      const uint8Array = new Uint8Array(rawBytes);
+      const blob = new Blob([uint8Array], { type: file.mime_type });
+      const url = URL.createObjectURL(blob);
+      setPreviewUrl(url);
+    } catch (err) {
+      alert(`Preview failed: ${err}`);
+      setPreviewItem(null);
+    } finally {
+      setLoadingPreview(false);
+    }
+  };
+
+  const closePreview = () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+    setPreviewItem(null);
   };
 
   const handleRecoverSelected = async () => {
@@ -153,9 +209,9 @@ export default function App() {
     visibleFiles.length > 0 && visibleFiles.every((f) => selectedIds.has(f.id));
 
   return (
-    <div style={{ padding: "24px", fontFamily: "system-ui, sans-serif", maxWidth: "1050px", margin: "0 auto" }}>
-      {/* Header & Drive Picker */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+    <div style={{ padding: "24px", fontFamily: "system-ui, sans-serif", maxWidth: "1300px", margin: "0 auto" }}>
+      {/* Header & Scan Mode Buttons */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
         <h2>1. Select Drive to Scan</h2>
         <div style={{ display: "flex", gap: "10px" }}>
           <button
@@ -167,23 +223,43 @@ export default function App() {
           </button>
 
           {!scanning ? (
-            <button
-              onClick={handleStartScan}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "8px 18px",
-                backgroundColor: "#2563eb",
-                color: "#fff",
-                border: "none",
-                borderRadius: "6px",
-                fontWeight: "bold",
-                cursor: "pointer",
-              }}
-            >
-              <Play size={16} /> Start Scan
-            </button>
+            <>
+              <button
+                onClick={() => triggerScan("quick")}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "8px 16px",
+                  backgroundColor: "#0d9488",
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "6px",
+                  fontWeight: "bold",
+                  cursor: "pointer",
+                }}
+              >
+                <Zap size={16} /> Quick Scan (NTFS Names & Folders)
+              </button>
+
+              <button
+                onClick={() => triggerScan("deep")}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "8px 16px",
+                  backgroundColor: "#2563eb",
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "6px",
+                  fontWeight: "bold",
+                  cursor: "pointer",
+                }}
+              >
+                <Search size={16} /> Deep Scan (Raw Signatures)
+              </button>
+            </>
           ) : (
             <button
               onClick={handleStopScan}
@@ -248,11 +324,13 @@ export default function App() {
       >
         <div style={{ display: "flex", gap: "24px" }}>
           <span>
-            Status: <strong>{scanning ? "Indexing..." : "Ready"}</strong>
+            Status: <strong>{scanning ? (scanMode === "quick" ? "Scanning $MFT..." : "Deep Carving...") : "Ready"}</strong>
           </span>
-          <span>
-            Scanned: <strong>{mbScanned} MB</strong>
-          </span>
+          {scanMode === "deep" && (
+            <span>
+              Scanned: <strong>{mbScanned} MB</strong>
+            </span>
+          )}
           <span>
             Found: <strong>{files.length} files</strong>
           </span>
@@ -263,7 +341,8 @@ export default function App() {
           disabled={selectedIds.size === 0 || recovering || scanning}
           style={{
             display: "flex",
-            alignItems: "center", gap: "8px",
+            alignItems: "center",
+            gap: "8px",
             padding: "10px 18px",
             backgroundColor: selectedIds.size > 0 ? "#16a34a" : "#94a3b8",
             color: "#fff",
@@ -278,8 +357,16 @@ export default function App() {
         </button>
       </div>
 
-      {/* Explorer Layout: Folder Tree + File Selection Table */}
-      <div style={{ display: "grid", gridTemplateColumns: "220px 1fr", gap: "20px", marginTop: "20px" }}>
+      {/* 3-Pane Explorer Layout */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: previewItem ? "220px 1fr 380px" : "220px 1fr",
+          gap: "16px",
+          marginTop: "20px",
+          alignItems: "start",
+        }}
+      >
         {/* Left Sidebar: Folders */}
         <div style={{ border: "1px solid #e2e8f0", borderRadius: "8px", padding: "12px", background: "#f8fafc" }}>
           <h4 style={{ margin: "0 0 12px", color: "#334155" }}>Folders</h4>
@@ -307,6 +394,7 @@ export default function App() {
             <div
               key={folderName}
               onClick={() => setActiveFolder(folderName)}
+              title={folderName}
               style={{
                 padding: "8px 10px",
                 borderRadius: "6px",
@@ -315,23 +403,33 @@ export default function App() {
                 fontWeight: activeFolder === folderName ? "bold" : "normal",
                 display: "flex",
                 justifyContent: "space-between",
+                gap: "8px",
                 marginBottom: "4px",
               }}
             >
-              <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <Folder size={16} color="#eab308" /> {folderName}
+              <span
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <Folder size={16} color="#eab308" style={{ flexShrink: 0 }} /> {folderName}
               </span>
               <span>{count}</span>
             </div>
           ))}
         </div>
 
-        {/* Right Pane: Checkable File List */}
+        {/* Middle Pane: Checkable File List */}
         <div style={{ border: "1px solid #e2e8f0", borderRadius: "8px", overflow: "hidden" }}>
           <table width="100%" cellPadding={10} style={{ borderCollapse: "collapse" }}>
             <thead>
               <tr style={{ backgroundColor: "#f8fafc", borderBottom: "2px solid #cbd5e1", textAlign: "left" }}>
-                <th style={{ width: "40px" }}>
+                <th style={{ width: "36px" }}>
                   <input
                     type="checkbox"
                     checked={allVisibleSelected}
@@ -340,42 +438,56 @@ export default function App() {
                   />
                 </th>
                 <th>Filename</th>
-                <th>Folder</th>
                 <th>Type</th>
                 <th>Size</th>
+                <th style={{ width: "80px" }}>Preview</th>
               </tr>
             </thead>
             <tbody>
               {visibleFiles.length === 0 ? (
                 <tr>
                   <td colSpan={5} style={{ textAlign: "center", color: "#94a3b8", padding: "32px" }}>
-                    No files indexed yet. Click <strong>Start Scan</strong> to find recoverable files.
+                    Click <strong>Quick Scan</strong> (for NTFS original filenames &amp; folders) or <strong>Deep Scan</strong>.
                   </td>
                 </tr>
               ) : (
                 visibleFiles.map((f) => {
                   const checked = selectedIds.has(f.id);
+                  const isPreviewing = previewItem?.id === f.id;
                   return (
                     <tr
                       key={f.id}
                       onClick={() => toggleFile(f.id)}
                       style={{
                         borderBottom: "1px solid #e2e8f0",
-                        backgroundColor: checked ? "#f0fdf4" : "#ffffff",
+                        backgroundColor: isPreviewing ? "#eff6ff" : checked ? "#f0fdf4" : "#ffffff",
                         cursor: "pointer",
                       }}
                     >
                       <td>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => { }}
-                        />
+                        <input type="checkbox" checked={checked} onChange={() => { }} />
                       </td>
                       <td style={{ fontWeight: "500" }}>{f.filename}</td>
-                      <td style={{ color: "#64748b", fontSize: "13px" }}>{f.folder}</td>
-                      <td>{f.file_type}</td>
-                      <td>{(f.size_bytes / 1024).toFixed(1)} KB</td>
+                      <td style={{ fontSize: "13px", color: "#475569" }}>{f.file_type}</td>
+                      <td style={{ fontSize: "13px" }}>{(f.size_bytes / 1024).toFixed(1)} KB</td>
+                      <td>
+                        <button
+                          onClick={(e) => handlePreview(e, f)}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "4px",
+                            padding: "4px 8px",
+                            borderRadius: "4px",
+                            border: "1px solid #cbd5e1",
+                            background: "#fff",
+                            cursor: "pointer",
+                            fontSize: "12px",
+                          }}
+                        >
+                          <Eye size={14} /> View
+                        </button>
+                      </td>
                     </tr>
                   );
                 })
@@ -383,6 +495,92 @@ export default function App() {
             </tbody>
           </table>
         </div>
+
+        {/* Right Pane: Live Preview */}
+        {previewItem && (
+          <div
+            style={{
+              border: "1px solid #cbd5e1",
+              borderRadius: "8px",
+              padding: "16px",
+              background: "#f8fafc",
+              position: "sticky",
+              top: "20px",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+              <strong style={{ fontSize: "14px", wordBreak: "break-all" }}>{previewItem.filename}</strong>
+              <button
+                onClick={closePreview}
+                style={{ background: "none", border: "none", cursor: "pointer", padding: "4px" }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div
+              style={{
+                background: "#ffffff",
+                border: "1px solid #e2e8f0",
+                borderRadius: "6px",
+                minHeight: "260px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+              }}
+            >
+              {loadingPreview && <p style={{ color: "#64748b" }}>Reading raw sectors...</p>}
+
+              {!loadingPreview && previewUrl && previewItem.mime_type.startsWith("image/") && (
+                <img
+                  src={previewUrl}
+                  alt={previewItem.filename}
+                  style={{ maxWidth: "100%", maxHeight: "360px", objectFit: "contain" }}
+                />
+              )}
+
+              {!loadingPreview && previewUrl && previewItem.mime_type === "application/pdf" && (
+                <iframe
+                  src={previewUrl}
+                  title={previewItem.filename}
+                  style={{ width: "100%", height: "380px", border: "none" }}
+                />
+              )}
+
+              {!loadingPreview && previewUrl && previewItem.mime_type.startsWith("video/") && (
+                <video
+                  src={previewUrl}
+                  controls
+                  autoPlay
+                  style={{ width: "100%", maxHeight: "360px" }}
+                />
+              )}
+
+              {!loadingPreview &&
+                previewUrl &&
+                !previewItem.mime_type.startsWith("image/") &&
+                previewItem.mime_type !== "application/pdf" &&
+                !previewItem.mime_type.startsWith("video/") && (
+                  <p style={{ color: "#64748b", padding: "16px", textAlign: "center", fontSize: "13px" }}>
+                    No visual preview for <strong>{previewItem.file_type}</strong>, but the file is ready to recover!
+                  </p>
+                )}
+            </div>
+
+            <div style={{ marginTop: "12px", fontSize: "12px", color: "#64748b" }}>
+              <div>Path: {previewItem.folder}</div>
+              <div>Type: {previewItem.file_type}</div>
+              <div>Size: {(previewItem.size_bytes / 1024).toFixed(1)} KB</div>
+              <div>
+                Source:{" "}
+                {previewItem.mft_record !== null
+                  ? `NTFS MFT Record #${previewItem.mft_record}`
+                  : `Offset 0x${previewItem.offset.toString(16).toUpperCase()}`}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
