@@ -12,7 +12,10 @@ import {
   Download,
   Eye,
   X,
+  Coffee
 } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+
 
 export default function App() {
   const [drives, setDrives] = useState([]);
@@ -29,7 +32,18 @@ export default function App() {
   const [previewItem, setPreviewItem] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
+  
+  //Buy me coffee link
+  const [lastRecovered, setLastRecovered] = useState(null);
+  const BMC_URL = "https://buymeacoffee.com/azadworks";
 
+  const handleBuyCoffee = async () => {
+    try {
+      await openUrl(BMC_URL);
+    } catch (err) {
+      console.error("Failed to open Buy Me a Coffee link:", err);
+    }
+  };
   const fetchDrives = async () => {
     try {
       const result = await invoke("list_drives");
@@ -197,7 +211,7 @@ export default function App() {
         outputDir,
         files: chosenFiles,
       });
-      alert(`Successfully recovered ${count} file(s) to ${outputDir}`);
+      setLastRecovered({ count, outputDir });
     } catch (err) {
       alert(`Recovery Failed: ${err}`);
     } finally {
@@ -212,7 +226,7 @@ export default function App() {
     <div style={{ padding: "24px", fontFamily: "system-ui, sans-serif", maxWidth: "1300px", margin: "0 auto" }}>
       {/* Header & Scan Mode Buttons */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
-        <h2>1. Select Drive to Scan</h2>
+        <h2>Select Drive to Scan</h2>
         <div style={{ display: "flex", gap: "10px" }}>
           <button
             onClick={fetchDrives}
@@ -220,6 +234,23 @@ export default function App() {
             style={{ display: "flex", alignItems: "center", gap: "6px", padding: "8px 12px", cursor: "pointer" }}
           >
             <RefreshCw size={16} /> Refresh
+          </button>
+          <button
+            onClick={handleBuyCoffee}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "6px",
+              padding: "8px 14px",
+              backgroundColor: "#FFDD00",
+              color: "#000000",
+              border: "none",
+              borderRadius: "6px",
+              fontWeight: "bold",
+              cursor: "pointer",
+            }}
+          >
+            <Coffee size={16} /> Buy Me a Coffee
           </button>
 
           {!scanning ? (
@@ -356,6 +387,64 @@ export default function App() {
           {recovering ? "Recovering..." : `Recover Selected (${selectedIds.size})`}
         </button>
       </div>
+      {/* Recovery Success Message */}
+      {lastRecovered && (
+        <div
+          style={{
+            marginTop: "16px",
+            padding: "16px 20px",
+            backgroundColor: "#f0fdf4",
+            border: "1px solid #86efac",
+            borderRadius: "8px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "12px",
+          }}
+        >
+          <div>
+            <strong style={{ color: "#166534", fontSize: "15px" }}>
+              Successfully recovered {lastRecovered.count} file(s) to {lastRecovered.outputDir}!
+            </strong>
+            <p style={{ margin: "4px 0 0", fontSize: "13px", color: "#15803d" }}>
+              Did Azad Works save your files today? Consider supporting free, no-paywall software.
+            </p>
+          </div>
+
+          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            <button
+              onClick={handleBuyCoffee}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "9px 16px",
+                backgroundColor: "#FFDD00",
+                color: "#000000",
+                border: "none",
+                borderRadius: "6px",
+                fontWeight: "bold",
+                cursor: "pointer",
+              }}
+            >
+              <Coffee size={16} /> Support Azad Works
+            </button>
+            <button
+              onClick={() => setLastRecovered(null)}
+              style={{
+                background: "none",
+                border: "none",
+                color: "#64748b",
+                cursor: "pointer",
+                padding: "6px",
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 3-Pane Explorer Layout */}
       <div
